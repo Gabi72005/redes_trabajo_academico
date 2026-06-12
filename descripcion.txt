@@ -1,0 +1,42 @@
+ESTACION DE LLENADO DE BOTELLAS
+Proyecto academico — Redes Industriales UPV
+
+El sistema llena botellas automaticamente: detecta cuando hay una botella,
+abre una valvula (motor stepper) y la cierra cuando la botella esta llena
+o es retirada. Los datos se envian a una web en tiempo real.
+
+HARDWARE
+  Placa 1 — Arduino Mega
+    HC-SR04 (ultrasonidos) mide el nivel de llenado
+    Stepper 28BYJ-48 hace de valvula (abre/cierra)
+    Sensor de boton en pin 4 detecta si hay botella
+
+  Placa 2 — ESP32
+    Recibe los datos del Arduino por RS-232
+    Los sube a internet via WiFi y MQTT
+
+CADENA DE COMUNICACION
+  Arduino --RS-232--> ESP32 --WiFi--> MQTT (broker.emqx.io) --WebSocket--> Web
+
+FORMATO DE TRAMA RS-232
+  "nivel,boton,valvula"   ej: "75,1,0"
+    nivel   = % de llenado (0-100)
+    boton   = 1 botella presente / 0 ausente
+    valvula = 1 valvula abierta / 0 cerrada
+
+LOGICA DEL ARDUINO
+  - Detecta botella -> abre valvula
+  - Nivel >= 90% -> cierra valvula
+  - Rearme: necesita 4 lecturas consecutivas < 50% antes del siguiente llenado
+
+WEB LOCAL (web_local/)
+  Servidor Node.js que recibe el MQTT y lo sirve por WebSocket al navegador.
+  Muestra: nivel del tanque, estado de la valvula, presencia de botella
+  y una grafica con el tiempo que tardo cada llenado (ultimos 10).
+
+  Arrancar:
+    cd web_local
+    npm install
+    node src/index.js          <- servidor (dejar corriendo)
+    npm run simulate           <- simulador si no hay hardware
+    Abrir http://localhost:8080

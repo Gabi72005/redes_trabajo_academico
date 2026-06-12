@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Estación de Llenado</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+</head>
+<body>
+
+    <span class="header">
+        <h1>Estación de Llenado</h1>
+        <div id="status" class="disconnected">Desconectado</div>
+    </span>
+
+    <div class="cards">
+        <div class="card nivel-card">
+            <div class="label">Nivel del tanque</div>
+            <div class="tank-wrapper">
+                <div class="tank"><div class="water" id="water"></div></div>
+            </div>
+            <div class="value" id="nivel">--</div>
+            <div class="unit">%</div>
+        </div>
+
+        <div class="card">
+            <div class="label">Válvula</div>
+            <div class="status-icon" id="valvula-icon">&#9675;</div>
+            <div class="status-label" id="valvula-label">--</div>
+        </div>
+
+        <div class="card">
+            <div class="label">Botella</div>
+            <div class="status-icon" id="boton-icon">&#9675;</div>
+            <div class="status-label" id="boton-label">--</div>
+        </div>
+    </div>
+
+    <div class="chart-card">
+        <div class="chart-header">
+            <span class="label">Historial de tiempos de llenado</span>
+            <span id="fill-elapsed" class="fill-elapsed"></span>
+        </div>
+        <canvas id="fillChart"></canvas>
+        <div id="chart-empty" class="chart-empty">Sin datos — esperando primer llenado completo</div>
+    </div>
+
+    <div id="log"></div>
+
+    <script>
+        const statusEl       = document.getElementById('status');
+        const nivelEl        = document.getElementById('nivel');
+        const waterEl        = document.getElementById('water');
+        const valvulaIconEl  = document.getElementById('valvula-icon');
+        const valvulaLabelEl = document.getElementById('valvula-label');
+        const botonIconEl    = document.getElementById('boton-icon');
+        const botonLabelEl   = document.getElementById('boton-label');
+        const fillElapsedEl  = document.getElementById('fill-elapsed');
+        const logEl          = document.getElementById('log');
+        const chartEmptyEl   = document.getElementById('chart-empty');
+
+        let prevValvula   = null;
+        let fillStartTime = null;
+        let fillTicker    = null;
+        let fillCount     = 0;
+        const fillDurations = [];
+
+        Chart.defaults.color = '#94a3b8';
+        Chart.defaults.borderColor = '#334155';
+
+        const chart = new Chart(document.getElementById('fillChart'), {
+            type: 'bar',
+            data: {
+                labels: [],
+                datasets: [{ label: 'Duración (s)', data: [], backgroundColor: '#38bdf8', borderRadius: 5 }]
+            },
+            options: {
+                responsive: true,
+                animation: { duration: 500 },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { callbacks: { label: ctx => ` ${ctx.parsed.y} s` } }
+                },
+                scales: {
+                    x: { grid: { color: '#1e293b' } },
+                    y: { beginAtZero: true, title: { display: true, text: 'segundos' } }
+                }
+            }
+        });
+
+        function registrarLlenado(seconds) {
+            fillCount++;
+            fillDurations.push(+seconds.toFixed(1));
+            if (fillDurations.length > 10) fillDurations.shift();
+            chart.data.labels = fillDurations.map((_, i) => `#${fillCount - fillDurations.length + 1 + i}`);
+            chart.data.datasets[0].data = [...fillDurations];
+            chart.update();
+            chartEmptyEl.style.display = 'none';
+        }
+
+        function log(msg) {
+            const p = document.createElement('p');
+            p.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            logEl.prepend(p);
+            while (logEl.children.length > 50) logEl.lastChild.remove();
+        }
+
+        function connect() {
+            const ws = new WebSocket('ws://localhost:3000');
+
+            ws.onopen = () => {
+                statusEl.textContent = 'Conectado';
+                statusEl.className = 'connected';
+                log('WebSocket conectado');
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const { nivel, boton, valvula } = JSON.parse(event.data);
+
+                    if (nivel !== undefined) {
+                        const pct = Math.max(0, Math.min(100, nivel));
+                        nivelEl.textContent = pct;
+                        waterEl.style.height = pct + '%';
+                        waterEl.className = 'water ' + (pct >= 90 ? 'high' : pct <= 20 ? 'low' : '');
+                    }
+
+                    if (valvula !== undefined) {
+                        const abierta = valvula === 1;
+                        valvulaIconEl.className = 'status-icon ' + (abierta ? 'abierta' : 'cerrada');
+                        valvulaLabelEl.textContent = abierta ? 'Abierta' : 'Cerrada';
+
+                        if (prevValvula !== null) {
+                            if (valvula === 1 && prevValvula === 0) {
+                                fillStartTime = Date.now();
+                                fillTicker = setInterval(() => {
+                                    fillElapsedEl.textContent = `Llenando: ${((Date.now() - fillStartTime) / 1000).toFixed(1)} s`;
+                                }, 100);
+                            } else if (valvula === 0 && prevValvula === 1 && fillStartTime !== null) {
+                                clearInterval(fillTicker);
+                                fillElapsedEl.textContent = '';
+                                registrarLlenado((Date.now() - fillStartTime) / 1000);
+                                fillStartTime = null;
+                            }
+                        }
+                        prevValvula = valvula;
+                    }
+
+                    if (boton !== undefined) {
+                        const presente = boton === 1;
+                        botonIconEl.className = 'status-icon ' + (presente ? 'presente' : 'ausente');
+                        botonLabelEl.textContent = presente ? 'En posición' : 'Ausente';
+                    }
+
+                    log(`NIVEL: ${nivel ?? '--'}%  VÁLVULA: ${valvula === 1 ? 'abierta' : 'cerrada'}  BOTELLA: ${boton === 1 ? 'presente' : 'ausente'}`);
+                } catch (e) {
+                    log('Payload inválido: ' + event.data);
+                }
+            };
+
+            ws.onclose = () => {
+                statusEl.textContent = 'Desconectado';
+                statusEl.className = 'disconnected';
+                log('Desconectado — reconectando en 3s...');
+                setTimeout(connect, 3000);
+            };
+
+            ws.onerror = () => ws.close();
+        }
+
+        connect();
+    </script>
+
+</body>
+</html>
+
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+        font-family: system-ui, -apple-system, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        min-height: 100vh;
+        gap: 1.5rem;
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 2rem 1rem;
+    }
+
+    .header {
+        width: min(90vw, 640px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    h1 { font-size: 1.6rem; letter-spacing: 0.05em; }
+
+    #status {
+        padding: 0.4rem 1rem;
+        border-radius: 999px;
+        font-size: 0.85rem;
+        font-weight: 600;
+    }
+    #status.connected    { background: #065f46; color: #6ee7b7; }
+    #status.disconnected { background: #7f1d1d; color: #fca5a5; }
+
+    .cards {
+        width: min(90vw, 640px);
+        display: flex;
+        gap: 1rem;
+    }
+
+    .card {
+        background: #1e293b;
+        border-radius: 1rem;
+        padding: 1.5rem 1rem;
+        text-align: center;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.6rem;
+    }
+
+    .label { font-size: 0.85rem; color: #94a3b8; }
+
+    .tank-wrapper { display: flex; justify-content: center; }
+
+    .tank {
+        width: 64px;
+        height: 100px;
+        border: 3px solid #475569;
+        border-radius: 4px 4px 8px 8px;
+        position: relative;
+        overflow: hidden;
+        background: #0f172a;
+    }
+
+    .water {
+        position: absolute;
+        bottom: 0; left: 0; right: 0;
+        height: 0%;
+        background: #38bdf8;
+        transition: height 0.6s ease, background 0.4s;
+    }
+    .water.high { background: #f97316; }
+    .water.low  { background: #94a3b8; }
+
+    .nivel-card .value { font-size: 2.2rem; font-weight: 700; color: #38bdf8; }
+    .unit { font-size: 0.9rem; color: #64748b; }
+
+    .status-icon {
+        font-size: 3.5rem;
+        line-height: 1;
+        color: #475569;
+        transition: color 0.3s;
+    }
+    .status-icon.abierta  { color: #f97316; }
+    .status-icon.cerrada  { color: #38bdf8; }
+    .status-icon.presente { color: #4ade80; }
+    .status-icon.ausente  { color: #f87171; }
+
+    .status-label { font-size: 0.82rem; color: #94a3b8; }
+
+    .chart-card {
+        width: min(90vw, 640px);
+        background: #1e293b;
+        border-radius: 1rem;
+        padding: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+
+    .chart-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .fill-elapsed {
+        font-size: 0.85rem;
+        color: #f97316;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+    }
+
+    .chart-empty {
+        text-align: center;
+        color: #475569;
+        font-size: 0.82rem;
+        padding: 1.5rem 0;
+    }
+
+    #log {
+        width: min(90vw, 640px);
+        max-height: 180px;
+        overflow-y: auto;
+        background: #1e293b;
+        border-radius: 0.75rem;
+        padding: 1rem;
+        font-family: monospace;
+        font-size: 0.78rem;
+        color: #94a3b8;
+    }
+    #log p { margin: 0.15rem 0; }
+</style>

@@ -1,0 +1,21 @@
+{
+  "name": "rin-mosquitto",
+  "version": "1.0.0",
+  "description": "",
+  "license": "ISC",
+  "author": "",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node src/index.js",
+    "bridge": "node src/serial_bridge.js",
+    "simulate": "node src/simulate.js"
+  },
+  "dependencies": {
+    "@serialport/parser-readline": "^12.0.0",
+    "express": "^5.2.1",
+    "mqtt": "^5.15.0",
+    "serialport": "^12.0.0",
+    "ws": "^8.19.0"
+  }
+}
